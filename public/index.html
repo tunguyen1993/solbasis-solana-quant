@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SolBasis: Solana LP, Backtest and Basis Almanac</title>
+  <meta name="description" content="SolBasis computes exact Solana CLMM LP math, survivorship-free DEX backtests, perpetual funding basis, and swap execution slippage using live CoinGecko data." />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles/app.css" />
+</head>
+<body>
+  <header class="masthead">
+    <div class="wrap masthead__inner">
+      <div class="masthead__brand">
+        <span class="brand-mark">SolBasis</span>
+        <span class="brand-sub">Solana Quantitative Almanac, Edition 1.0</span>
+      </div>
+      <nav class="masthead__nav" aria-label="Workbench sections">
+        <button class="tab-btn is-active" data-tab="clmm" type="button">LP Position Planner</button>
+        <button class="tab-btn" data-tab="backtest" type="button">DEX Backtester</button>
+        <button class="tab-btn" data-tab="basis" type="button">Funding &amp; Basis</button>
+        <button class="tab-btn" data-tab="execution" type="button">Execution Quality</button>
+      </nav>
+      <div class="masthead__actions">
+        <button id="walletBtn" class="btn" type="button">Connect Wallet</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="intro">
+      <div class="intro__copy">
+        <h1>Exact Solana LP, backtest, and basis math.</h1>
+        <p>Live CoinGecko feeds verified on Solana mainnet with explicit execution risk.</p>
+      </div>
+      <dl class="intro__meta">
+        <div>
+          <dt>Market data feed</dt>
+          <dd><a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Powered by CoinGecko API</a></dd>
+        </div>
+        <div>
+          <dt>Solana RPC host</dt>
+          <dd id="metaRpcHost" class="num">api.mainnet-beta.solana.com</dd>
+        </div>
+        <div>
+          <dt>Connected wallet</dt>
+          <dd id="metaWallet" class="num">Read-only mode</dd>
+        </div>
+      </dl>
+    </section>
+
+    <section id="panel-clmm" class="sheet tab-panel is-active" aria-labelledby="heading-clmm">
+      <div class="sheet__head">
+        <div>
+          <h2 id="heading-clmm">Concentrated Liquidity LP Position Planner</h2>
+          <p class="sheet__deck">Exact piecewise CLMM math across Raydium CLMM, Orca Whirlpool, and Meteora DLMM, replayed over live CoinGecko hourly OHLCV candles with spoofed-TVL screening.</p>
+        </div>
+        <div class="sheet__stamp">
+          <span class="meta-label">Report digest</span>
+          <span id="clmmHash" class="num">Pending run</span>
+        </div>
+      </div>
+
+      <form id="clmmForm" class="controls-grid">
+        <label class="field field--wide">
+          <span>Solana DEX pool</span>
+          <select id="clmmPreset"></select>
+        </label>
+        <label class="field field--wide">
+          <span>Pool address (any Solana pool)</span>
+          <input id="clmmPool" type="text" value="Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE" spellcheck="false" />
+        </label>
+        <label class="field">
+          <span>Capital (USD)</span>
+          <input id="clmmCapital" type="number" min="10" max="100000000" step="100" value="10000" />
+        </label>
+        <label class="field">
+          <span>Lower bound (-%)</span>
+          <input id="clmmLower" type="number" min="1" max="90" step="1" value="12" />
+        </label>
+        <label class="field">
+          <span>Upper bound (+%)</span>
+          <input id="clmmUpper" type="number" min="1" max="200" step="1" value="12" />
+        </label>
+        <label class="field">
+          <span>Horizon (days)</span>
+          <input id="clmmDays" type="number" min="1" max="90" step="1" value="7" />
+        </label>
+        <label class="field">
+          <span>Active LP TVL share</span>
+          <input id="clmmActiveShare" type="number" min="0.1" max="1" step="0.05" value="0.35" />
+        </label>
+        <div class="field field--submit">
+          <button class="btn btn--primary" type="submit">Compute LP Plan</button>
+          <button id="clmmAttestBtn" class="btn" type="button" disabled>Attest 0-SOL Blink</button>
+        </div>
+      </form>
+
+      <div id="clmmStatus" class="status-line" role="status" aria-live="polite"></div>
+
+      <div id="clmmResults" class="results-stack" hidden>
+        <div class="kpi-strip" id="clmmKpis"></div>
+
+        <div class="chart-block">
+          <div class="chart-block__head">
+            <h3>CLMM Payoff vs. HODL and Impermanent Loss Curve</h3>
+            <p class="chart-legend">
+              <span class="leg leg--accent">LP + Est. Fees</span>
+              <span class="leg leg--ink">LP Value (Ex-Fees)</span>
+              <span class="leg leg--muted">Initial-Mix HODL</span>
+            </p>
+          </div>
+          <div id="clmmChart" class="chart-canvas"></div>
+        </div>
+
+        <div class="risk-ledger">
+          <h3>Risk Controls and On-Chain Verification</h3>
+          <div id="clmmFlags" class="flag-list"></div>
+        </div>
+
+        <div class="table-block">
+          <div class="table-block__head">
+            <h3>Multi-DEX Pool Comparison (Same Base Asset)</h3>
+            <p class="meta-label">Wash-inflated or spoofed-TVL pools are flagged automatically rather than blindly ranked.</p>
+          </div>
+          <div class="table-scroll">
+            <table class="ledger-table">
+              <thead>
+                <tr>
+                  <th>Pool</th>
+                  <th>Venue</th>
+                  <th class="num-col">Pool depth (USD)</th>
+                  <th class="num-col">24h Volume</th>
+                  <th class="num-col">Vol / TVL</th>
+                  <th class="num-col">Fee (bps)</th>
+                  <th class="num-col">Est. Horizon Fee</th>
+                  <th>Screening</th>
+                </tr>
+              </thead>
+              <tbody id="clmmPeersBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="well">
+          <h4>Model Assumptions and Source Citations</h4>
+          <ul id="clmmAssumptions" class="prose-list"></ul>
+          <div id="clmmCitations" class="citation-row"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-backtest" class="sheet tab-panel" aria-labelledby="heading-bt">
+      <div class="sheet__head">
+        <div>
+          <h2 id="heading-bt">Survivorship-Bias-Free Solana DEX Backtester</h2>
+          <p class="sheet__deck">Zero-lookahead signal-on-close, fill-at-next-open simulation with explicit DEX fees and constant-product pool-depth slippage on live or collapsed Solana pools.</p>
+        </div>
+        <div class="sheet__stamp">
+          <span class="meta-label">Backtest digest</span>
+          <span id="btHash" class="num">Pending run</span>
+        </div>
+      </div>
+
+      <form id="btForm" class="controls-grid">
+        <label class="field field--wide">
+          <span>Pool address</span>
+          <input id="btPool" type="text" value="Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE" spellcheck="false" />
+        </label>
+        <label class="field">
+          <span>Strategy rule</span>
+          <select id="btStrategy">
+            <option value="sma_cross">SMA Crossover</option>
+            <option value="ema_momentum">EMA Momentum</option>
+            <option value="zscore_reversion">Z-Score Mean Reversion</option>
+            <option value="donchian_breakout">Donchian Channel Breakout</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Bar interval</span>
+          <select id="btTimeframe">
+            <option value="hour">1-Hour Bars (up to 240h)</option>
+            <option value="day">1-Day Bars (up to 120d)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Order Capital (USD)</span>
+          <input id="btCapital" type="number" min="10" max="10000000" step="100" value="10000" />
+        </label>
+        <label class="field">
+          <span>Base Slippage (bps)</span>
+          <input id="btSlippage" type="number" min="0" max="500" step="1" value="8" />
+        </label>
+        <label class="field">
+          <span>Stop-Loss (%)</span>
+          <input id="btStop" type="number" min="0" max="80" step="1" value="8" />
+        </label>
+        <label class="field">
+          <span>Fast / Slow bars</span>
+          <div class="pair-input">
+            <input id="btFast" type="number" min="2" max="50" value="6" aria-label="Fast period" />
+            <input id="btSlow" type="number" min="3" max="100" value="24" aria-label="Slow period" />
+          </div>
+        </label>
+        <div class="field field--submit">
+          <button class="btn btn--primary" type="submit">Run Backtest</button>
+          <button id="btAttestBtn" class="btn" type="button" disabled>Attest 0-SOL Blink</button>
+        </div>
+      </form>
+
+      <div id="btStatus" class="status-line" role="status" aria-live="polite"></div>
+
+      <div id="btResults" class="results-stack" hidden>
+        <div class="kpi-strip" id="btKpis"></div>
+
+        <div class="chart-block">
+          <div class="chart-block__head">
+            <h3>Net Equity vs. Frictionless Gross and Buy-and-Hold</h3>
+            <p class="chart-legend">
+              <span class="leg leg--accent">Net Strategy (After Fees and Slippage)</span>
+              <span class="leg leg--ink">Gross Strategy (0 Friction)</span>
+              <span class="leg leg--muted">Buy and Hold</span>
+            </p>
+          </div>
+          <div id="btChart" class="chart-canvas"></div>
+        </div>
+
+        <div class="risk-ledger">
+          <h3>Friction Model and Survivorship Flags</h3>
+          <p id="btFrictionLine" class="meta-detail"></p>
+          <div id="btFlags" class="flag-list"></div>
+        </div>
+
+        <div class="table-block">
+          <div class="table-block__head">
+            <h3>Simulated Trade Ledger</h3>
+            <p class="meta-label">Every entry and exit includes both DEX fee and constant-product reserve impact.</p>
+          </div>
+          <div class="table-scroll">
+            <table class="ledger-table">
+              <thead>
+                <tr>
+                  <th>Entry (UTC)</th>
+                  <th>Exit (UTC)</th>
+                  <th class="num-col">Entry Fill</th>
+                  <th class="num-col">Exit Fill</th>
+                  <th class="num-col">Gross %</th>
+                  <th class="num-col">Fees + Slippage</th>
+                  <th class="num-col">Net PnL</th>
+                  <th>Exit Reason</th>
+                </tr>
+              </thead>
+              <tbody id="btTradesBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="well">
+          <h4>Citations</h4>
+          <div id="btCitations" class="citation-row"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-basis" class="sheet tab-panel" aria-labelledby="heading-basis">
+      <div class="sheet__head">
+        <div>
+          <h2 id="heading-basis">Perpetual Funding and Spot-Perp Basis Monitor</h2>
+          <p class="sheet__deck">Tracks live perpetual funding rates, spot-perp basis dispersion, and open-interest crowding across crypto and tokenized commodity or equity markets, benchmarked against live Solana Jupiter spot execution.</p>
+        </div>
+        <div class="sheet__stamp">
+          <span class="meta-label">Monitor digest</span>
+          <span id="basisHash" class="num">Pending run</span>
+        </div>
+      </div>
+
+      <form id="basisForm" class="controls-grid">
+        <label class="field field--wide">
+          <span>Asset universe (Crypto, Tokenized Gold, Tokenized Stocks)</span>
+          <select id="basisAsset">
+            <option value="SOL">SOL: Solana Perpetuals + Jupiter Spot Leg</option>
+            <option value="BTC">BTC: Bitcoin Perpetuals + WBTC Solana Spot</option>
+            <option value="ETH">ETH: Ether Perpetuals + WETH Solana Spot</option>
+            <option value="HYPE">HYPE: Hyperliquid 1h Funding Perpetuals</option>
+            <option value="XAU">XAU: Tokenized Gold Commodity Perpetuals</option>
+            <option value="NVDA">NVDA: Tokenized NVIDIA Stock Perpetuals</option>
+            <option value="ALL">ALL: Cross-Market Top 25 Venues</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Perp Round-Trip Taker Fee (bps)</span>
+          <input id="basisTakerBps" type="number" min="0" max="200" step="1" value="10" />
+        </label>
+        <div class="field field--submit">
+          <button class="btn btn--primary" type="submit">Scan Basis</button>
+        </div>
+      </form>
+
+      <div id="basisStatus" class="status-line" role="status" aria-live="polite"></div>
+
+      <div id="basisResults" class="results-stack" hidden>
+        <div class="kpi-strip" id="basisKpis"></div>
+
+        <div class="chart-block">
+          <div class="chart-block__head">
+            <h3>Annualized Funding Rate by Venue (%)</h3>
+            <p class="chart-legend">
+              <span class="leg leg--accent">Venue Annualized Funding APR (explicit 1h vs. 8h cadence)</span>
+            </p>
+          </div>
+          <div id="basisChart" class="chart-canvas"></div>
+        </div>
+
+        <div class="risk-ledger">
+          <h3>Divergence and Solana Spot-Leg Diagnostics</h3>
+          <div id="basisFlags" class="flag-list"></div>
+        </div>
+
+        <div class="table-block">
+          <div class="table-block__head">
+            <h3>Live Derivatives Venues Ledger</h3>
+            <p class="meta-label">Signed short-perp cash-and-carry APR deducts 30-day amortized perp taker fees plus live Solana Jupiter $10k spot impact (negative funding is negative carry).</p>
+          </div>
+          <div class="table-scroll">
+            <table class="ledger-table">
+              <thead>
+                <tr>
+                  <th>Venue</th>
+                  <th>Contract</th>
+                  <th>Class</th>
+                  <th class="num-col">Perp Price</th>
+                  <th class="num-col">Basis (bps)</th>
+                  <th class="num-col">Funding / Period</th>
+                  <th class="num-col">Cadence</th>
+                  <th class="num-col">Funding APR</th>
+                  <th class="num-col">Open Interest</th>
+                  <th class="num-col">Est. Net Carry</th>
+                </tr>
+              </thead>
+              <tbody id="basisBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="well">
+          <h4>Citations</h4>
+          <div id="basisCitations" class="citation-row"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-execution" class="sheet tab-panel" aria-labelledby="heading-exec">
+      <div class="sheet__head">
+        <div>
+          <h2 id="heading-exec">Solana Swap Execution-Quality and Slippage Audit</h2>
+          <p class="sheet__deck">Benchmarks live Solana DEX fills against contemporaneous CoinGecko 1-minute OHLCV mid-prices, buckets hidden slippage by trade size, and verifies sample transaction fees and compute units on Solana Mainnet RPC.</p>
+        </div>
+        <div class="sheet__stamp">
+          <span class="meta-label">Audit digest</span>
+          <span id="execHash" class="num">Pending run</span>
+        </div>
+      </div>
+
+      <form id="execForm" class="controls-grid">
+        <label class="field field--wide">
+          <span>Solana DEX pool address</span>
+          <input id="execPool" type="text" value="Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE" spellcheck="false" />
+        </label>
+        <label class="field field--wide">
+          <span>Optional maker wallet filter (Solana address)</span>
+          <input id="execWallet" type="text" placeholder="Leave blank for all recent pool fills" spellcheck="false" />
+        </label>
+        <div class="field field--submit">
+          <button class="btn btn--primary" type="submit">Audit Execution</button>
+        </div>
+      </form>
+
+      <div id="execStatus" class="status-line" role="status" aria-live="polite"></div>
+
+      <div id="execResults" class="results-stack" hidden>
+        <div class="kpi-strip" id="execKpis"></div>
+
+        <div class="table-block">
+          <div class="table-block__head">
+            <h3>Size-Bucketed Hidden Slippage Cost</h3>
+            <p class="meta-label">Positive bps denotes fills worse than contemporaneous CoinGecko 1-minute mid-price.</p>
+          </div>
+          <div class="table-scroll">
+            <table class="ledger-table">
+              <thead>
+                <tr>
+                  <th>Order Size Bucket</th>
+                  <th class="num-col">Trades</th>
+                  <th class="num-col">Total Volume</th>
+                  <th class="num-col">Median Slippage</th>
+                  <th class="num-col">Mean Slippage</th>
+                  <th class="num-col">Hidden Cost (USD)</th>
+                </tr>
+              </thead>
+              <tbody id="execBucketsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="risk-ledger">
+          <h3>Execution Risk Findings</h3>
+          <div id="execFlags" class="flag-list"></div>
+        </div>
+
+        <div class="table-block">
+          <div class="table-block__head">
+            <h3>Recent On-Chain Fills (Sampled RPC Fee and Compute Unit Checks)</h3>
+            <p class="meta-label">Top trades by volume are directly confirmed via Solana Mainnet RPC getTransaction.</p>
+          </div>
+          <div class="table-scroll">
+            <table class="ledger-table">
+              <thead>
+                <tr>
+                  <th>Time (UTC)</th>
+                  <th>Side</th>
+                  <th class="num-col">Volume (USD)</th>
+                  <th class="num-col">Fill Price</th>
+                  <th class="num-col">1m Mid</th>
+                  <th class="num-col">Slippage (bps)</th>
+                  <th class="num-col">RPC Fee / CU</th>
+                  <th>Tx</th>
+                </tr>
+              </thead>
+              <tbody id="execTradesBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="well">
+          <h4>Citations</h4>
+          <div id="execCitations" class="citation-row"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band-ink">
+      <div class="band-ink__inner">
+        <div>
+          <h2>Reproducible CLI and Solana Actions Endpoint</h2>
+          <p>Run the exact same quantitative engines headless from your terminal, or call the zero-SOL Solana Memo v2 Blink endpoint to record SHA-256 plan digests on-chain.</p>
+        </div>
+        <pre class="code-sample"><code>npm run cli -- lp --pool Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE --capital 10000 --lower 12 --upper 12
+npm run cli -- backtest --strategy sma_cross --timeframe hour --slippage 8
+npm run cli -- basis --asset SOL
+npm run cli -- execution --pool Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE</code></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer class="colophon">
+    <div class="wrap colophon__inner">
+      <p>SolBasis: Quantitative LP, Backtest, and Basis Workbench for Solana. Strictly read-only analytics and zero-SOL Memo v2 attestations.</p>
+      <p>Market, DEX pool, OHLCV, trade, and derivatives data <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">powered by CoinGecko API</a>.</p>
+    </div>
+  </footer>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

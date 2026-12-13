@@ -1,0 +1,22 @@
+{
+  "name": "solbasis-solana-quant",
+  "version": "1.0.0",
+  "description": "SolBasis — Solana quantitative LP planner, survivorship-free DEX backtester, perp/spot basis monitor, and execution-quality workbench powered by CoinGecko API and Solana Mainnet RPC.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit",
+    "start": "tsx src/server.ts",
+    "dev": "tsx watch src/server.ts",
+    "cli": "tsx src/cli.ts",
+    "test": "tsx --test tests/math_and_unit.test.ts",
+    "test:live": "tsx --test tests/live_integration.test.ts"
+  },
+  "dependencies": {
+    "@solana/web3.js": "^1.98.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
